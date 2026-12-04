@@ -1,0 +1,227 @@
+From 011587a7b7abfb72006bfd250a6f34089d0d8afc Mon Sep 17 00:00:00 2001
+From: frebergguru <104353189+frebergguru@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 21:26:06 +0100
+Subject: [PATCH 2/4] ls1024a: adapt the port to v7.4 kernel APIs
+
+- clk-ls1024a: clk_ops.round_rate was removed; convert to determine_rate with the same rounding.
+- pcie-ls1024a: irq_domain_add_linear() is gone; use irq_domain_create_linear(of_fwnode_handle()).
+- spi-dw-core: struct dw_spi's controller pointer is now ctlr (port-added timeout messages).
+- pfe_eth: mac_pton() moved to <linux/hex.h>. PHY fixups are __init-only and can no longer be
+  unregistered: register the BCM54612E fixup once from the module init, drop the unregister calls,
+  and leave out module_exit so the module cannot be unloaded while the fixup points into it.
+- ls1024a-spacc: the AES library takes a prepared struct aes_enckey; CTR only needs the forward
+  direction, so use aes_prepareenckey().
+---
+ drivers/clk/clk-ls1024a.c                     | 19 ++++++++++++-------
+ drivers/crypto/ls1024a-spacc.c                |  6 +++---
+ drivers/net/ethernet/freescale/pfe/pfe_eth.c  | 19 ++++++++++++-------
+ drivers/net/ethernet/freescale/pfe/pfe_eth.h  |  1 +
+ .../net/ethernet/freescale/pfe/pfe_platform.c | 11 ++++++++++-
+ drivers/pci/controller/dwc/pcie-ls1024a.c     |  2 +-
+ drivers/spi/spi-dw-core.c                     |  4 ++--
+ 7 files changed, 41 insertions(+), 21 deletions(-)
+
+diff --git a/drivers/clk/clk-ls1024a.c b/drivers/clk/clk-ls1024a.c
+index 3b6eb498e..ff1f73c54 100644
+--- a/drivers/clk/clk-ls1024a.c
++++ b/drivers/clk/clk-ls1024a.c
+@@ -624,18 +624,22 @@ static unsigned long ls1024a_clkgen_recalc_rate(struct clk_hw *hw,
+ 	return parent_rate / divider;
+ }
+ 
+-static long ls1024a_clkgen_round_rate(struct clk_hw *hw,
+-		unsigned long rate, unsigned long *parent_rate)
++static int ls1024a_clkgen_determine_rate(struct clk_hw *hw,
++		struct clk_rate_request *req)
+ {
+ 	unsigned long div;
+ 	unsigned long newrate;
++	unsigned long rate = req->rate;
++	unsigned long *parent_rate = &req->best_parent_rate;
+ 	struct clk_ls1024a_clkgen *clkgen = to_clk_ls1024a_clkgen(hw);
+ 
+-	if (rate > clkgen->max_rate) {
++	if (!rate || rate > clkgen->max_rate) {
+ 		return -EINVAL;
+ 	}
+-	if (rate > *parent_rate)
+-		return *parent_rate;
++	if (rate > *parent_rate) {
++		req->rate = *parent_rate;
++		return 0;
++	}
+ 
+ 	div = DIV_ROUND_CLOSEST(*parent_rate, rate);
+ 	if (div == 0)
+@@ -656,7 +660,8 @@ static long ls1024a_clkgen_round_rate(struct clk_hw *hw,
+ 		}
+ 		newrate = *parent_rate / div;
+ 	}
+-	return newrate;
++	req->rate = newrate;
++	return 0;
+ }
+ 
+ static int ls1024a_clkgen_set_rate(struct clk_hw *hw,
+@@ -736,7 +741,7 @@ static const struct clk_ops ls1024a_clkgen_ops = {
+ 	.enable = ls1024a_clkgen_enable,
+ 	.disable = ls1024a_clkgen_disable,
+ 	.recalc_rate = ls1024a_clkgen_recalc_rate,
+-	.round_rate = ls1024a_clkgen_round_rate,
++	.determine_rate = ls1024a_clkgen_determine_rate,
+ 	.is_enabled = ls1024a_clkgen_is_enabled,
+ 	.get_parent = ls1024a_clkgen_get_parent,
+ 	.set_rate = ls1024a_clkgen_set_rate,
+diff --git a/drivers/crypto/ls1024a-spacc.c b/drivers/crypto/ls1024a-spacc.c
+index 136688478..4d5507d58 100644
+--- a/drivers/crypto/ls1024a-spacc.c
++++ b/drivers/crypto/ls1024a-spacc.c
+@@ -245,7 +245,7 @@ struct spacc_dev {
+ struct spacc_ctx {
+ 	struct spacc_dev *sdev;
+ 	struct crypto_sync_skcipher *fallback_tfm;
+-	struct crypto_aes_ctx aes_ctx;
++	struct aes_enckey aes_ctx;	/* encryption-only: CTR uses AES forward only */
+ 	u8 key[AES_MAX_KEY_SIZE] __aligned(4);
+ 	unsigned int keylen;
+ 	unsigned long key_gen;
+@@ -1267,14 +1267,14 @@ static int spacc_aes_setkey(struct crypto_skcipher *tfm, const u8 *key,
+ 			    unsigned int keylen)
+ {
+ 	struct spacc_ctx *ctx = crypto_skcipher_ctx(tfm);
+-	struct crypto_aes_ctx new_aes;
++	struct aes_enckey new_aes;
+ 	int err;
+ 
+ 	if (keylen != AES_KEYSIZE_128 && keylen != AES_KEYSIZE_192 &&
+ 	    keylen != AES_KEYSIZE_256)
+ 		return -EINVAL;
+ 
+-	err = aes_expandkey(&new_aes, key, keylen);
++	err = aes_prepareenckey(&new_aes, key, keylen);
+ 	if (err)
+ 		return err;
+ 
+diff --git a/drivers/net/ethernet/freescale/pfe/pfe_eth.c b/drivers/net/ethernet/freescale/pfe/pfe_eth.c
+index be3e7c1cd..a20c579ed 100644
+--- a/drivers/net/ethernet/freescale/pfe/pfe_eth.c
++++ b/drivers/net/ethernet/freescale/pfe/pfe_eth.c
+@@ -17,6 +17,7 @@
+  *    pfe_eth_start()/pfe_eth_stop() toggle EGPI1 and EMAC1 enable/disable.
+  */
+ 
++#include <linux/hex.h>
+ #include <linux/bitops.h>
+ #include <linux/brcmphy.h>
+ #include <linux/clk.h>
+@@ -100,6 +101,17 @@ static int pfe_phy_bcm54612e_fixup(struct phy_device *phydev)
+ 	return 0;
+ }
+ 
++/*
++ * Since v7.x PHY fixups can only be registered at init time and can no longer be unregistered, so the fixup is
++ * registered once from the module init (pfe_platform.c) instead of on every MDIO bus setup. It only acts on PHYs
++ * on the PFE's own MDIO bus (see the check above), so a system-wide registration is harmless.
++ */
++void __init pfe_eth_register_phy_fixups(void)
++{
++	phy_register_fixup_for_uid(PHY_ID_BCM54612E, PFE_PHY_ID_MASK,
++				   pfe_phy_bcm54612e_fixup);
++}
++
+ static int pfe_mdio_wait_idle(void __iomem *emac_base)
+ {
+ 	u32 val;
+@@ -185,16 +197,10 @@ static int pfe_eth_mdio_init(struct pfe *pfe, struct device_node *pfe_np)
+ 	bus->parent = pfe->dev;
+ 
+ 	pfe_mii_bus = bus;
+-	rc = phy_register_fixup_for_uid(PHY_ID_BCM54612E, PFE_PHY_ID_MASK,
+-					pfe_phy_bcm54612e_fixup);
+-	if (rc)
+-		dev_warn(pfe->dev, "failed to register BCM54612E PHY fixup: %d\n", rc);
+-
+ 	rc = of_mdiobus_register(bus, mdio_np);
+ 	of_node_put(mdio_np);
+ 	if (rc) {
+ 		dev_err(pfe->dev, "of_mdiobus_register() failed: %d\n", rc);
+-		phy_unregister_fixup_for_uid(PHY_ID_BCM54612E, PFE_PHY_ID_MASK);
+ 		pfe_mii_bus = NULL;
+ 		mdiobus_free(bus);
+ 		return rc;
+@@ -209,7 +215,6 @@ static void pfe_eth_mdio_exit(void)
+ 		return;
+ 
+ 	mdiobus_unregister(pfe_mii_bus);
+-	phy_unregister_fixup_for_uid(PHY_ID_BCM54612E, PFE_PHY_ID_MASK);
+ 	mdiobus_free(pfe_mii_bus);
+ 	pfe_mii_bus = NULL;
+ }
+diff --git a/drivers/net/ethernet/freescale/pfe/pfe_eth.h b/drivers/net/ethernet/freescale/pfe/pfe_eth.h
+index 8a4826ad5..a6d65162b 100644
+--- a/drivers/net/ethernet/freescale/pfe/pfe_eth.h
++++ b/drivers/net/ethernet/freescale/pfe/pfe_eth.h
+@@ -124,5 +124,6 @@ struct pfe_eth_priv_s {
+ 
+ int pfe_eth_init(struct pfe *pfe);
+ void pfe_eth_exit(struct pfe *pfe);
++void __init pfe_eth_register_phy_fixups(void);
+ 
+ #endif /* _PFE_ETH_H_ */
+diff --git a/drivers/net/ethernet/freescale/pfe/pfe_platform.c b/drivers/net/ethernet/freescale/pfe/pfe_platform.c
+index 8512326c4..4e48cb9fb 100644
+--- a/drivers/net/ethernet/freescale/pfe/pfe_platform.c
++++ b/drivers/net/ethernet/freescale/pfe/pfe_platform.c
+@@ -323,7 +323,16 @@ static struct platform_driver pfe_platform_driver = {
+ 		.of_match_table = pfe_platform_of_match,
+ 	},
+ };
+-module_platform_driver(pfe_platform_driver);
++static int __init pfe_platform_init(void)
++{
++	pfe_eth_register_phy_fixups();
++	return platform_driver_register(&pfe_platform_driver);
++}
++module_init(pfe_platform_init);
++/*
++ * No module_exit on purpose: the PHY fixup registered above cannot be unregistered (v7.x), so the module must stay
++ * loaded once it has been loaded. The kernel refuses to unload a module without an exit function.
++ */
+ 
+ MODULE_LICENSE("GPL");
+ MODULE_DESCRIPTION("Freescale LS1024A PFE platform driver");
+diff --git a/drivers/pci/controller/dwc/pcie-ls1024a.c b/drivers/pci/controller/dwc/pcie-ls1024a.c
+index 38017aee2..253e1326b 100644
+--- a/drivers/pci/controller/dwc/pcie-ls1024a.c
++++ b/drivers/pci/controller/dwc/pcie-ls1024a.c
+@@ -362,7 +362,7 @@ static int ls1024a_pcie_init_irq(struct ls1024a_pcie *pcie,
+ 		return -ENODEV;
+ 	}
+ 
+-	pcie->irq_domain = irq_domain_add_linear(intc_node,
++	pcie->irq_domain = irq_domain_create_linear(of_fwnode_handle(intc_node),
+ 						LS1024A_PCIE_INTC_NUM_INTS,
+ 						&intc_domain_ops, pp);
+ 	if (!pcie->irq_domain) {
+diff --git a/drivers/spi/spi-dw-core.c b/drivers/spi/spi-dw-core.c
+index 137150a9c..91c381c34 100644
+--- a/drivers/spi/spi-dw-core.c
++++ b/drivers/spi/spi-dw-core.c
+@@ -567,7 +567,7 @@ static int dw_spi_poll_transfer(struct dw_spi *dws,
+ 			return ret;
+ 
+ 		if (dws->rx_len && ++loops > 2000000) {
+-			dev_err(&dws->host->dev, "poll_transfer timed out\n");
++			dev_err(&dws->ctlr->dev, "poll_transfer timed out\n");
+ 			return -ETIMEDOUT;
+ 		}
+ 	} while (dws->rx_len);
+@@ -882,7 +882,7 @@ static int dw_spi_write_then_read(struct dw_spi *dws, struct spi_device *spi)
+ 				return -EIO;
+ 			}
+ 			if (++rx_iters > 4000000) {
+-				dev_err(&dws->host->dev, "Rx timed out\n");
++				dev_err(&dws->ctlr->dev, "Rx timed out\n");
+ 				return -ETIMEDOUT;
+ 			}
+ 			continue;

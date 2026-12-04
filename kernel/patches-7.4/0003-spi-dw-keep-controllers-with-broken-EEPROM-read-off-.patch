@@ -1,0 +1,31 @@
+From a7c3e45220e4ca43d1e368d1899d891b6ed33240 Mon Sep 17 00:00:00 2001
+From: frebergguru <104353189+frebergguru@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 21:26:06 +0100
+Subject: [PATCH 3/4] spi: dw: keep controllers with broken EEPROM-read off the
+ v7.4 enhanced mem-op path
+
+The no_eeprom_read workaround lives in the classic dw_spi_exec_mem_op() path; enhanced (dual/quad)
+mode, new in v7.x, was never validated on ls1024a's vendor-modified ls_spi, which holds the bootloader.
+---
+ drivers/spi/spi-dw-core.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/drivers/spi/spi-dw-core.c b/drivers/spi/spi-dw-core.c
+index 91c381c34..94075a42d 100644
+--- a/drivers/spi/spi-dw-core.c
++++ b/drivers/spi/spi-dw-core.c
+@@ -1341,6 +1341,14 @@ static u16 detect_enh_mode(struct dw_spi *dws)
+ 	u32 tmp_val, frf_shift;
+ 	u16 mode = 0;
+ 
++	/*
++	 * Vendor-modified instances with broken EEPROM-read (ls1024a's ls_spi, which holds the
++	 * bootloader) stay on the classic memory-op path, where the no_eeprom_read workaround lives;
++	 * enhanced (dual/quad) mode was never validated on them.
++	 */
++	if (dws->no_eeprom_read)
++		return 0;
++
+ 	if (dw_spi_ver_is_ge(dws, HSSI, 103A))
+ 		frf_shift = __bf_shf(DW_HSSI_CTRLR0_SPI_FRF_MASK);
+ 	else if (dw_spi_ver_is_ge(dws, PSSI, 400A))

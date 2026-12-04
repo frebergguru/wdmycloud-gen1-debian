@@ -8,9 +8,18 @@
 --disable PREEMPT
 --disable PREEMPT_VOLUNTARY
 --enable PREEMPT_NONE
+# (from v7.x, PREEMPT_NONE exists only on architectures without preemption; on ARM olddefconfig then picks
+#  PREEMPT_VOLUNTARY, the closest server setting left)
 --disable MEMCG
 --disable BLK_CGROUP
 --disable CGROUP_WRITEBACK
 --enable IRQ_TIME_ACCOUNTING
 --disable SLUB_DEBUG
 --disable SLUB_DEBUG_ON
+# Btrfs built in: the data partition can be Btrfs (wdmycloud-format-data), and the installer and recovery
+# initramfs (no modules for it) must still be able to mount it.
+--enable BTRFS_FS
+--enable BTRFS_FS_POSIX_ACL
+# barebox passes the command line as ATAGs; the decompressor folds them into the appended DTB
+# (ARM_ATAG_DTB_COMPAT). v7.x turns kernel-side ATAGS off by default; keep it on as in 6.18.
+--enable ATAGS

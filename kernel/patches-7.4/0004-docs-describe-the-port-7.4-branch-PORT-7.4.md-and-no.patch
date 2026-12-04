@@ -1,0 +1,159 @@
+From 66104b3ddc3d83761fc73c779858b480b899f28e Mon Sep 17 00:00:00 2001
+From: frebergguru <104353189+frebergguru@users.noreply.github.com>
+Date: Fri, 4 Dec 2026 21:26:07 +0100
+Subject: [PATCH 4/4] docs: describe the port-7.4 branch (PORT-7.4.md) and note
+ the 7.4 differences in the 6.18 docs
+
+---
+ BUILDING.md         |  4 +++
+ PORT-7.4.md         | 78 +++++++++++++++++++++++++++++++++++++++++++++
+ README.md           |  4 +++
+ UPDATING.md         |  4 +++
+ initramfs/README.md |  5 +++
+ 5 files changed, 95 insertions(+)
+ create mode 100644 PORT-7.4.md
+
+diff --git a/BUILDING.md b/BUILDING.md
+index e87ad9553..c29a5f8bf 100644
+--- a/BUILDING.md
++++ b/BUILDING.md
+@@ -19,6 +19,10 @@ A plain `gcc` (native, not the `-arm-linux-gnueabihf` cross one) is listed expli
+ 
+ ## 2. Clone the repository
+ 
++> On the `port-7.4` branch the kernel is v7.4-rc5: read `6.18.x` in the version strings below as `7.4.0-rc5`,
++> and see [PORT-7.4.md](PORT-7.4.md) for the configuration differences (no `PREEMPT_NONE` on ARM, `ATAGS` off by
++> default).
++
+ ```sh
+ git clone https://github.com/symops/MCG1-6.18.git
+ cd MCG1-6.18
+diff --git a/PORT-7.4.md b/PORT-7.4.md
+new file mode 100644
+index 000000000..e6125a9b5
+--- /dev/null
++++ b/PORT-7.4.md
+@@ -0,0 +1,78 @@
++# The LS1024A port on Linux 7.4 (branch `port-7.4`)
++
++This branch carries the WD My Cloud (Gen 1) / LS1024A port from
++[symops/MCG1-6.18](https://github.com/symops/MCG1-6.18) (main at `11cc9c25b`, linux-stable v6.18.66) forward
++to **v7.4-rc5**, so it can move to the final 7.4 release, which is expected to be the next long-term kernel.
++
++**Status: compiles without warnings or section mismatches; not yet booted on hardware.** Test it from RAM first
++(see "Testing" below). The 6.18.66 kernel stays the one to rely on until this has run on a real box.
++
++## How the branch was made
++
++1. The port is exactly linux-stable v6.18.66 plus 98 files (67 new, 30 changed, the top-level `README`
++   replaced): drivers for clocks, timer, pin control, GPIO, I2C, SPI, PCIe, the SATA/USB3 SerDes PHY, reset,
++   watchdog, power-off, the SPAcc crypto engine and the PFE Ethernet (with its firmware), `mach-ls1024a`, the
++   device trees and `ls1024a_defconfig`, plus `initramfs/` and `tools/bareboxenv-host/`.
++2. `git diff --binary v6.18.66 <port>` applied with `git apply -3` onto v7.4-rc5 (patch 0001 of the series).
++   Conflicts: list entries in `drivers/gpio/Makefile` and `drivers/power/reset/{Kconfig,Makefile}` (both sides
++   kept), `drivers/spi/spi-dw.h` (upstream's `set_addr_nbyte` and the port's `no_eeprom_read`),
++   `drivers/spi/spi-dw-core.c` (upstream's new four-argument `dw_spi_update_config()`).
++3. API changes between 6.18 and 7.4 (patch 0002):
++
++   | file | 7.4 change | adaptation |
++   |---|---|---|
++   | `drivers/clk/clk-ls1024a.c` | `clk_ops.round_rate` removed | `determine_rate` with the same rounding |
++   | `drivers/pci/controller/dwc/pcie-ls1024a.c` | `irq_domain_add_linear()` removed | `irq_domain_create_linear(of_fwnode_handle())` |
++   | `drivers/spi/spi-dw-core.c` | `dws->host` renamed `dws->ctlr` | port's timeout messages follow |
++   | `drivers/net/ethernet/freescale/pfe/pfe_eth.c` | `mac_pton()` moved to `<linux/hex.h>` | include added |
++   | same, and `pfe_platform.c` | PHY fixups are `__init`-only, no unregister | BCM54612E fixup registered once from module init; no `module_exit`, so the module cannot be unloaded while the fixup points into it |
++   | `drivers/crypto/ls1024a-spacc.c` | AES library takes `struct aes_enckey` | `aes_prepareenckey()` (CTR uses AES forward only) |
++
++4. Behaviour guard (patch 0003): 7.4's DesignWare SPI core gained an "enhanced" dual/quad memory-op
++   path. Controllers marked `snps,dwc-ssi-broken-eeprom-read` (the board's `ls_spi`, which holds barebox) stay
++   on the classic path where the port's `no_eeprom_read` workaround lives, exactly as on 6.18.
++
++## Configuration differences against the 6.18 build
++
++With `ls1024a_defconfig` plus the NAS project's `kernel/config.fragment`:
++
++- `PREEMPT_NONE` is no longer offered on ARM (7.4 keeps it only for architectures without preemption);
++  `olddefconfig` picks `PREEMPT_VOLUNTARY`, the closest server setting.
++- `PROC_SYSCTL` is gone as an option: `/proc/sys` is now built whenever `SYSCTL=y`.
++- `ATAGS` defaults to off and depends on `EXPERT`; the fragment turns it back on. Barebox's command line still
++  reaches the kernel through `ARM_ATAG_DTB_COMPAT` (the decompressor folds the ATAGs into the appended DTB).
++- `IPV6` can no longer be a module (`IPV6=y`); `NFS_V4_1` was folded into `NFS_V4`; several crypto options moved
++  into the crypto library. None of these touch the board drivers.
++- The PFE firmware is still built in (`EXTRA_FIRMWARE`, `ls1024a-pfe/*.elf`).
++
++## Building
++
++As in [BUILDING.md](BUILDING.md), from this branch:
++
++```sh
++make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- ls1024a_defconfig
++make ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf- LOCALVERSION= zImage dtbs modules
++```
++
++The release string is `7.4.0-rc5` (later `7.4.0`), so module directories and `mkimage -n` names follow that
++instead of the 6.18 examples in the other documents. The NAS project
++(wdmycloud-gen1-debian, upstream [sq6emm/wdmycloud-gen1-debian](https://github.com/sq6emm/wdmycloud-gen1-debian);
++the local tree next to this one carries the Samba, ext4/Btrfs and update changes) builds a complete release from
++this branch when `kernel/build-kernel.sh` points `KERNEL_REPO`/`KERNEL_REF` at it; see its `docs/KERNEL-7.4.md`.
++
++## Testing
++
++1. **RAM only.** Serve the 7.4 `recovery` image through the stock barebox network-recovery hook (the NAS
++   project's `recover.sh`). Nothing is written to the disk. Check over telnet: `dmesg` (PFE firmware loaded, link
++   up), `cat /proc/partitions` (SATA through the SerDes PHY), the `md0` assembly, `mount -o ro` of the data
++   partition, `cat /proc/interrupts`, and the SPI flash appearing in `/proc/mtd` (read only, never write it).
++2. **Kernel swap on an installed system.** Keep `/dev/sda5` as `sda5-known-good.img`, unpack the 7.4
++   `modules.tar.xz` next to the 6.18 modules (separate directories), write the 7.4 `uImage` to partition 5 and
++   reboot. If it does not come back: network recovery or pull the disk and write the old `uImage` back.
++3. Watch for a while: network throughput and errors (PFE), SMART, `md0`, file system errors on the status page.
++
++## Moving to the final 7.4 and later releases
++
++`git fetch --depth 1 <torvalds|stable> tag v7.4` and `git rebase --onto v7.4 v7.4-rc5 port-7.4`. Then rebuild,
++check for new warnings with a full `make` of the port's files, and compare the generated `.config` with the
++previous one as above.
+diff --git a/README.md b/README.md
+index 9a2f7d962..e2942e42e 100644
+--- a/README.md
++++ b/README.md
+@@ -1,5 +1,9 @@
+ # MCG1-6.18
+ 
++> **Branch `port-7.4`:** this tree is the port moved to Linux **v7.4-rc5**. What changed, the configuration
++> differences and how to test it are in [PORT-7.4.md](PORT-7.4.md). The history below describes the 6.18 work;
++> version strings such as `6.18.55` in commands read `7.4.0-rc5` on this branch.
++
+ Porting Linux **v6.18.55** to the WD My Cloud (Gen 1) NAS.
+ 
+ The stock kernel on this device is a vendor 3.2.26 build from 2012
+diff --git a/UPDATING.md b/UPDATING.md
+index d4a514cf5..43950924d 100644
+--- a/UPDATING.md
++++ b/UPDATING.md
+@@ -8,6 +8,10 @@ this tree, on a WD My Cloud gen1 with no serial console attached.
+ 
+ ## 1. Update the kernel from the running system
+ 
++> The module directory follows the kernel's release string (`cat include/config/kernel.release`): `6.18.59` in the
++> examples below, `7.4.0-rc5` for the `port-7.4` branch. 6.18 and 7.4 modules can sit side by side in
++> `/lib/modules`, which makes switching back a matter of writing the old `uImage` again.
++
+ Barebox loads the first 10 MiB of partition 5 as a raw `uImage` (see `BUILDING.md`, step 5). On a stock-partitioned
+ disk that is `/dev/sda5`, 95 MiB, and nothing else lives there.
+ 
+diff --git a/initramfs/README.md b/initramfs/README.md
+index 7668890dc..08b2d71c0 100644
+--- a/initramfs/README.md
++++ b/initramfs/README.md
+@@ -11,6 +11,11 @@ without touching the normal boot setup.
+ 
+ ## Contents
+ 
++> The NAS project (wdmycloud-gen1-debian) does not ship the prebuilt `bin/busybox` (1.36.1) and `sbin/mdadm` (4.3)
++> described below: its `tools` stage builds BusyBox 1.38.0 and mdadm 4.4 from the release tarballs and puts them,
++> with one applet link per BusyBox applet, into its installer and recovery images. `init`, `etc/` and the module
++> handling are used as they are.
++
+ - `bin/busybox` -- statically linked busybox (1.36.1), cross-compiled
+   with `arm-linux-gnueabihf-gcc`. Built from the normal ARM `defconfig`
+   (`CONFIG_STATIC=y` added), the same starting point
