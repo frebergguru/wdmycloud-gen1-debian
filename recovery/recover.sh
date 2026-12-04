@@ -27,5 +27,5 @@ wait
 RUN
 echo "Power-cycle the NAS now. Watching for DHCP/TFTP from $MAC on $IFACE (Ctrl-C to stop)"
 docker run --rm -it --network host --cap-add NET_ADMIN --cap-add NET_RAW \
-  -v "$DIR":/tftp:ro -v "$T/dnsmasq.conf":/etc/dnsmasq.conf:ro -v "$T/run.sh":/run.sh:ro alpine:3.20 sh /run.sh
+  -v "$DIR":/tftp:ro -v "$T/dnsmasq.conf":/etc/dnsmasq.conf:ro -v "$T/run.sh":/run.sh:ro alpine:3.25 sh /run.sh
 rm -rf "$T"

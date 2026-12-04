@@ -18,23 +18,30 @@ IMG=/work/work/rootfs.img
 [ -f "$IMG" ] || { xz -dk -c "$D/rootfs.img.xz" > "$IMG"; }
 chk "rootfs image is exactly md0-sized (1999808 KiB)"    '[ $(stat -c %s "$IMG") -eq $((1999808*1024)) ]'
 chk "rootfs fsck clean"                                   'e2fsck -fn "$IMG" >/dev/null 2>&1'
-chk "rootfs is ext3 (has_journal, no extents)"            'dumpe2fs -h "$IMG" 2>/dev/null | grep -q "has_journal" && ! dumpe2fs -h "$IMG" 2>/dev/null | grep "features" | grep -q extent'
+chk "rootfs is ext4 (has_journal, extents)"               'dumpe2fs -h "$IMG" 2>/dev/null | grep -q "has_journal" && dumpe2fs -h "$IMG" 2>/dev/null | grep "features" | grep -q extent'
 cat_f() { debugfs -R "cat $1" "$IMG" 2>/dev/null; }
 ls_f()  { debugfs -R "ls -l $1" "$IMG" 2>/dev/null; }
 chk "/etc/wdmycloud-release present"                      'cat_f /etc/wdmycloud-release | grep -q wdmycloud'
 echo "     $(cat_f /etc/wdmycloud-release)"
-chk "/etc/fstab mounts md0 as ext3"                        'cat_f /etc/fstab | grep -q "^/dev/md0 .* ext3"'
+chk "/etc/fstab mounts md0 as ext4"                        'cat_f /etc/fstab | grep -q "^/dev/md0 .* ext4"'
+chk "/etc/fstab mounts sda4 with type auto (ext4 or Btrfs)" 'cat_f /etc/fstab | grep -q "^/dev/sda4 .* auto"'
 chk "root password set and expired"                        'cat_f /etc/shadow | grep -q "^root:\$[^:]*:0:"'
 chk "no ssh host keys in image"                            '! ls_f /etc/ssh | grep -q ssh_host_'
 chk "machine-id empty"                                     '[ -z "$(cat_f /etc/machine-id)" ]'
 chk "kernel modules match uImage release"                  'ls_f /lib/modules | grep -q "$(cat $D/kernel.release)"'
 chk "modules.dep present"                                  'ls_f "/lib/modules/$(cat $D/kernel.release)" | grep -q modules.dep'
-wants() { for d in multi-user.target.wants sysinit.target.wants getty.target.wants; do ls_f "/etc/systemd/system/$d"; done; }
-for u in ssh.service chrony.service rsync.service smartmontools.service nftables.service nas-status.service serial-getty@ttyS0.service; do
+wants() { for d in multi-user.target.wants sysinit.target.wants getty.target.wants timers.target.wants; do ls_f "/etc/systemd/system/$d"; done; }
+for u in ssh.service chrony.service rsync.service smartmontools.service nftables.service nas-status.service serial-getty@ttyS0.service smbd.service wsdd2.service btrfs-scrub-data.timer; do
   chk "enabled: $u" 'wants | grep -q "'"$u"'"'
 done
 chk "sshd PermitRootLogin yes"                             'cat_f /etc/ssh/sshd_config | grep -q "^PermitRootLogin yes"'
 chk "nftables.conf, rsyncd.conf, smartd.conf, nas-status present" 'ls_f /etc | grep -q nftables.conf && ls_f /etc | grep -q rsyncd.conf && ls_f /usr/local/bin | grep -q nas-status.py'
+chk "samba: smb.conf shares /srv/data/shares, netbios off" 'cat_f /etc/samba/smb.conf | grep -q "path = /srv/data/shares" && cat_f /etc/samba/smb.conf | grep -q "disable netbios = yes"'
+chk "samba: user nas in passdb"                            'ls_f /var/lib/samba/private | grep -q passdb.tdb && cat_f /etc/passwd | grep -q "^nas:.*nologin"'
+chk "samba: nmbd not enabled"                              '! wants | grep -q nmbd.service'
+chk "firewall opens 445 to private networks"               'cat_f /etc/nftables.conf | grep -q "tcp dport { 22, 80, 445, 873 }"'
+chk "btrfs-progs installed (mkfs.btrfs)"                   'ls_f /usr/sbin | grep -q " mkfs.btrfs$" || ls_f /usr/bin | grep -q " mkfs.btrfs$"'
+chk "wdmycloud-format-data present"                         'ls_f /usr/local/sbin | grep -q wdmycloud-format-data'
 chk "timezone UTC"                                         '[ "$(cat_f /etc/timezone)" = "UTC" ]'
 chk "python3 installed (status page)"                      'ls_f /usr/bin | grep -q " python3$"'
 chk "no nfs-kernel-server"                                 '! ls_f /usr/sbin | grep -q rpc.nfsd'
