@@ -73,7 +73,7 @@ esac
 log "writing rootfs.img.xz to /dev/md0 (takes ~3 minutes)"
 xzcat rootfs.img.xz | dd of=/dev/md0 bs=1M conv=fsync 2>/tmp/dd.err || fail "dd to /dev/md0: $(cat /tmp/dd.err)"
 sync
-mount -t ext3 -o ro /dev/md0 /mnt/root || fail "the new root filesystem does not mount"
+mount -t ext4 -o ro /dev/md0 /mnt/root || fail "the new root filesystem does not mount"
 grep PRETTY_NAME /mnt/root/etc/os-release || fail "no /etc/os-release on the new root"
 umount /mnt/root
 

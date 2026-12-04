@@ -47,7 +47,7 @@ function render(d){
  const tc=sm.temp==null?'':sm.temp>=55?'bad':sm.temp>=50?'warn':'ok';
  const bad=['Reallocated_Sector_Ct','Current_Pending_Sector','Offline_Uncorrectable'].some(k=>A[k]&&A[k].raw>0);
  const md=Object.entries(d.md).map(([k,v])=>row(k+' '+v.level,`[${v.disks}] ${v.sync||v.sync_action||''}`,v.disks.includes('_')?'bad':'ok')+row(k+' mismatch / last check',`${v.mismatch_cnt} / ${v.last_sync_action||'–'}`,v.mismatch_cnt>0?'warn':'')).join('');
- const e4=Object.entries(d.ext4_errors).map(([k,v])=>row('ext4 errors '+k,v,v>0?'bad':'ok')).join('');
+ const e4=Object.entries(d.ext4_errors).map(([k,v])=>row('fs errors '+k,v,v>0?'bad':'ok')).join('');
  const st=sm.selftest,stc=!st||st.type=='none'?'mut':/without error|in progress/i.test(st.status)?'ok':/interrupted|aborted/i.test(st.status)?'mut':'bad';
  const c=d.chrony,ops=d.nfs.ops||{},opn=['WRITE','READ','GETATTR','LOOKUP','OPEN','CLOSE','SETATTR','CREATE','LINK','REMOVE','RENAME','READDIR','ACCESS','COMMIT'].filter(k=>k in ops);
  const g=[
@@ -58,7 +58,7 @@ function render(d){
    +row('kernel',`${dv.kernel} <span class="mut">${dv.kernel_build||''}</span>`)+row('image on sda5',dv.uimage?`${dv.uimage} (${fmtB(dv.uimage_size)})`:'–')+row('OS',dv.os||'–')
    +row('firmware',`<a href="${dv.repo}">${dv.repo.replace('https://github.com/','')}</a>`)
    +row('how to update / recover',`<a href="${dv.repo}/blob/${dv.branch}/docs/INSTALL.md">INSTALL.md</a> · <a href="${dv.repo}/blob/${dv.branch}/docs/RECOVERY.md">RECOVERY.md</a>`):'<span class="mut">reading…</span>')(d.device||{}),'wide'),
-  card('Data /srv/data',fs(d.fs.data)+(e4.includes('sda4')?row('ext4 errors',d.ext4_errors.sda4,d.ext4_errors.sda4>0?'bad':'ok'):'')),
+  card('Data /srv/data',fs(d.fs.data)+(e4.includes('sda4')?row('fs errors',d.ext4_errors.sda4,d.ext4_errors.sda4>0?'bad':'ok'):'')),
   card('System /',fs(d.fs.root)+md+row('swap used',fmtB(d.mem.swap_used)+' of '+fmtB(d.mem.swap_total))),
   card('Disk SMART',`<div class="big ${sm.health=='PASSED'&&!bad?'ok':'bad'}">${sm.health||'…'}${sm.temp!=null?` <span class="${tc}">${sm.temp}°C</span>`:''}</div>`
    +(lastHist&&lastHist.temp.filter(x=>x!=null).length>1?tempSpark(lastHist):'')

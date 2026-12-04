@@ -8,7 +8,7 @@ sata stop
 # This is customized for each environment variable script
 bootargs="console=ttyS0,115200n8, init=/sbin/init"
 bootargs="$bootargs root=/dev/md0 raid=autodetect"
-bootargs="$bootargs rootfstype=ext3 rw noinitrd panic=3"
+bootargs="$bootargs rootfstype=ext4 rw noinitrd panic=3"
 bootargs="$bootargs mac_addr=$eth0.ethaddr"
 bootargs="$bootargs model=$model serial=$serial board_test=$board_test btn_status=$btn_status"
 bootm /dev/mem.uImage

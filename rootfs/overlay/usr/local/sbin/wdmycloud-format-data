@@ -1,0 +1,63 @@
+#!/bin/bash
+# Reformat the data partition (/dev/sda4, mounted on /srv/data) as Btrfs.
+# THIS ERASES EVERY FILE ON THE DATA PARTITION. Copy your files off first (e.g. over Samba: \\<host>\shares).
+# The stock firmware backup that install.sh left in wdmycloud-install.done/stock-backup/ is kept: it is copied to
+# the system partition first and put back afterwards.
+# Layout afterwards: Btrfs, label "data", metadata dup (two copies on the one disk), data single, subvolumes
+# "shares" (Samba) and "backup" (rsync daemon), so each can be snapshotted on its own:
+#   btrfs subvolume snapshot -r /srv/data/shares /srv/data/.snapshots/shares-$(date +%F)
+set -euo pipefail
+DEV=/dev/sda4; MNT=/srv/data; SAVE=/root/data-format-save
+SERVICES="smbd.service wsdd2.service rsync.service nas-status.service smartmontools.service cron.service"
+[ "$(id -u)" = 0 ] || { echo "run as root"; exit 1; }
+[ -b "$DEV" ] || { echo "$DEV not found"; exit 1; }
+FSTYPE=$(blkid -o value -s TYPE "$DEV" || true)
+if [ "$FSTYPE" = btrfs ]; then echo "$DEV is already Btrfs, nothing to do."; exit 0; fi
+
+echo "This erases EVERYTHING on $DEV (now ${FSTYPE:-unknown}, mounted on $MNT) and formats it as Btrfs."
+findmnt -no SOURCE "$MNT" >/dev/null 2>&1 && df -h "$MNT" | tail -1 | awk '{print "In use now: " $3 " of " $2}'
+if [ -d "$MNT/shares" ]; then echo "Top-level folders in $MNT/shares:"; ls -1 "$MNT/shares" | sed 's/^/  /' | head -20 || true; fi
+echo
+echo "Have you copied off everything you want to keep? To go ahead, type exactly:  ERASE sda4"
+read -r -p "> " answer
+[ "$answer" = "ERASE sda4" ] || { echo "Not confirmed, nothing changed."; exit 1; }
+
+# keep the stock firmware backup (small: partitions 5-8, about 23 MB) on the system partition meanwhile
+rm -rf "$SAVE"; mkdir -p "$SAVE"
+if [ -d "$MNT/wdmycloud-install.done/stock-backup" ]; then
+  cp -a "$MNT/wdmycloud-install.done/stock-backup" "$SAVE/"
+  [ -f "$MNT/wdmycloud-install.done/install.log" ] && cp -a "$MNT/wdmycloud-install.done/install.log" "$SAVE/"
+  echo "stock firmware backup saved to $SAVE"
+else
+  echo "note: no stock firmware backup found in $MNT/wdmycloud-install.done/stock-backup"
+fi
+
+restart() { systemctl start $SERVICES 2>/dev/null || true; }
+echo "stopping services that use $MNT"
+systemctl stop $SERVICES 2>/dev/null || true
+if findmnt -no SOURCE "$MNT" >/dev/null 2>&1; then
+  umount "$MNT" || { echo "cannot unmount $MNT (still in use: cd out of it, close shells); nothing was erased"; mount "$MNT" 2>/dev/null || true; restart; exit 1; }
+fi
+
+echo "formatting $DEV as Btrfs"
+wipefs -a "$DEV" >/dev/null
+mkfs.btrfs -f -L data -m dup -d single "$DEV"
+mount "$MNT"                                   # fstab: type auto, so the same line serves ext4 and Btrfs
+[ "$(findmnt -no FSTYPE "$MNT")" = btrfs ] || { echo "ERROR: $MNT did not mount as Btrfs"; exit 1; }
+btrfs subvolume create "$MNT/shares" >/dev/null
+btrfs subvolume create "$MNT/backup" >/dev/null
+mkdir -p "$MNT/.snapshots"
+if [ -d "$SAVE/stock-backup" ]; then
+  mkdir -p "$MNT/wdmycloud-install.done"
+  cp -a "$SAVE/stock-backup" "$MNT/wdmycloud-install.done/"
+  [ -f "$SAVE/install.log" ] && cp -a "$SAVE/install.log" "$MNT/wdmycloud-install.done/"
+  ( cd "$SAVE/stock-backup" && sha256sum * ) | ( cd "$MNT/wdmycloud-install.done/stock-backup" && sha256sum -c --quiet ) \
+    && rm -rf "$SAVE" && echo "stock firmware backup restored to $MNT/wdmycloud-install.done/stock-backup" \
+    || echo "WARNING: stock firmware backup copy did not verify; the original stays in $SAVE"
+fi
+systemd-tmpfiles --create /etc/tmpfiles.d/wdmycloud.conf
+restart
+echo
+btrfs filesystem usage -T "$MNT" | head -12 || true
+echo "Done. $MNT is Btrfs now; copy your files back into $MNT/shares (\\\\<host>\\shares)."
+echo "A scrub runs monthly (btrfs-scrub-data.timer); errors show on the status page."

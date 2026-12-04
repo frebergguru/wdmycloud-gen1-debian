@@ -142,6 +142,10 @@ def ext4_errors():
     for dev in os.listdir("/sys/fs/ext4") if os.path.isdir("/sys/fs/ext4") else []:
         if os.path.exists("/sys/fs/ext4/%s/errors_count" % dev):
             r[dev] = int(read("/sys/fs/ext4/%s/errors_count" % dev).strip() or 0)
+    # Btrfs data partition: sum of the per-device error counters (write/read/flush/corruption/generation)
+    for l in sh(["btrfs", "device", "stats", DATA], 20).splitlines():
+        m = re.match(r"^\[/dev/(\S+)\]\.\S+_errs\s+(\d+)", l)
+        if m: r[m.group(1)] = r.get(m.group(1), 0) + int(m.group(2))
     return r
 
 def nfs_clients():
@@ -154,8 +158,8 @@ def nfs_clients():
             cl.append({"address": addr.group(1).rsplit(":", 1)[0] if addr else d, "name": (name.group(1) if name else "").strip()[:40], "minor": mv.group(1) if mv else "?"})
     return cl
 
-FIRMWARE_REPO = "https://github.com/sq6emm/MCG1-6.18"
-FIRMWARE_BRANCH = "pfe-offloads"
+FIRMWARE_REPO = "https://github.com/frebergguru/wdmycloud-gen1-debian"   # docs/INSTALL.md, docs/RECOVERY.md live here
+FIRMWARE_BRANCH = "main"
 UPSTREAM_REPO = "https://github.com/symops/MCG1-6.18"
 
 def device_info():
@@ -350,7 +354,7 @@ def alerts(d):
         if v["sync"]: add("info", "%s %s" % (k, v["sync"]))
         if v["mismatch_cnt"] > 0: add("warn", "%s mismatch_cnt %d" % (k, v["mismatch_cnt"]))
     for dev, n in d["ext4_errors"].items():
-        if n > 0: add("crit", "ext4 errors on %s: %d" % (dev, n))
+        if n > 0: add("crit", "filesystem errors on %s: %d" % (dev, n))
     if d["failed_units"]: add("warn", "failed units: " + ", ".join(d["failed_units"]))
     rd = d.get("rsyncd") or {}
     if rd and not rd.get("active", True): add("warn", "rsync daemon (backup target) is not running")

@@ -30,3 +30,9 @@ less
 htop
 procps
 busybox
+# file sharing: SMB2/3 shares of /srv/data/shares (the stock WD share layout), Windows discovery + LLMNR names
+samba
+# (wsdd2 is installed with apt after debootstrap, see APT_PKGS in build-rootfs.sh: it depends on
+#  "ksmbd-tools | samba" and debootstrap always takes the first alternative, which conflicts with samba)
+# Btrfs data partition (wdmycloud-format-data, monthly scrub)
+btrfs-progs

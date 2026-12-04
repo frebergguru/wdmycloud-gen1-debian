@@ -1,0 +1,12 @@
+[Unit]
+Description=Btrfs scrub of the data partition (checks every checksum, repairs metadata from its second copy)
+Documentation=man:btrfs-scrub(8)
+RequiresMountsFor=/srv/data
+
+[Service]
+Type=oneshot
+# only when /srv/data is Btrfs (it stays ext4 until wdmycloud-format-data is run)
+ExecCondition=/bin/sh -c '[ "$(findmnt -no FSTYPE /srv/data)" = btrfs ]'
+ExecStart=/usr/bin/btrfs scrub start -B -d /srv/data
+Nice=19
+IOSchedulingClass=idle
