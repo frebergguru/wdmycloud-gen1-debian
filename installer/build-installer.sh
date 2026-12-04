@@ -6,6 +6,7 @@ K=/work/work/MCG1-6.18
 R=/work/work/installer-root
 [ -d "$K/initramfs" ] || { echo "run kernel first"; exit 1; }
 rm -rf "$R" && cp -a "$K/initramfs" "$R"
+/work/initramfs-tools/apply-tools.sh "$R"
 install -m 755 /work/installer/init "$R/init"
 REL=$(cat /work/out/kernel.release)
 for m in phy-ls1024a-serdes usb-storage uas; do
