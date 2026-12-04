@@ -6,7 +6,7 @@ writes a snapshot into `backup/<host>/<stamp>.incomplete/` with `--link-dest=../
 points `<host>/latest` at it and prunes: every snapshot from the last 14 days is kept, plus the first snapshot of
 each month for 186 days. Unchanged files are hard links, so each snapshot costs only the changed data.
 
-Why rsync and not NFS: on this CPU the per-file work of a nightly run is 3–5x faster when the comparison happens
+Why rsync and not NFS: on this CPU the per-file work of a nightly run is 3-5x faster when the comparison happens
 locally on the NAS (measured on 97k files: 25 s vs 117 s to compare an unchanged tree, 123 s vs 444 s for a
 `--link-dest` snapshot). Bulk transfers are a bit slower (15 vs 22 MB/s), which only matters for the first run.
 
@@ -22,7 +22,7 @@ sudo systemctl start --no-block rsync-data.service      # first full run; journa
 ```
 
 An interrupted run is resumed: the script reuses the newest `<stamp>.incomplete` on the NAS instead of
-starting over. Expect roughly 15–25 MB/s for the first full copy and minutes for the nightly deltas; the nightly
+starting over. Expect roughly 15-25 MB/s for the first full copy and minutes for the nightly deltas; the nightly
 comparison of a few million files takes about 20 minutes plus 20 minutes per million files for the hard links.
 
 ## Restoring
@@ -34,6 +34,10 @@ rsync -a rsync://<nas>/backup/<host>/latest/data/some/dir/ ./restored/
 ```
 
 or on the NAS itself under `/srv/data/backup/<host>/`.
+
+After `wdmycloud-format-data` the data partition is Btrfs and `backup` is its own subvolume: the hard-link
+snapshots work unchanged, every block is checksummed and scrubbed monthly, and a read-only snapshot of the whole
+backup tree is one command (`btrfs subvolume snapshot -r /srv/data/backup /srv/data/.snapshots/backup-$(date +%F)`).
 
 ## Other clients
 
